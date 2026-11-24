@@ -205,6 +205,164 @@ certify 的 POST 只是没带它，服务端仍然可以在同一账号、同一
   剩余能验证的问题收窄成一个：这台设备上，客户端有没有在**登录链路**里把
   `isPrisonBreak` 报给服务端。
 
+## 9. 静态：越狱标记的两条链与 hook 检测栈（2026-11-24）
+
+- **假设**：0.0.7/0.0.8 的运行时观测「越狱标记零调用」只覆盖了当时挂上的入口；二进制里
+  应该还有别的上报路径，先静态把「谁产生标记、谁消费标记」理顺。
+- **方法**：Ghidra 12.2 全量分析（12G 堆、`-analysisTimeoutPerFile 900`）在 900 秒超时，
+  数据库保存成功，但 ObjC 消息分析没跑完，方法调用者查不到。改用自写工具：
+  - `dis.py`：按 VM 地址反汇编 arm64，把 `bl` 顺着 `__objc_stubs` 选择器桩和 `__text`
+    的 `b` 跳板还原成选择器名，把 `adrp + ldr/add` 还原成 CFString / 类名 / selref；
+  - `find_calls.py`：给定选择器，扫全段找出所有调用点，再用 `imps.txt` 映射到所属方法。
+    用 `checkPollingHookEnable:` 的两个已知调用点验证过。
+- **观察一：MA 的 `isPrisonBreak` 是一条弱检查**。`AuthBaseEnvironment getEnvironment`
+  里的值来自 `[_APSecurityUtilImpl shared]` 的第 `+0x20` 个函数指针。`_APSecurityUtilImpl`
+  不是普通单例：`+shared`（0x10192b130）`malloc(0x98)` 出一张 19 项函数指针表，`+0x20`
+  （0x10192b504）的判定只有三条：`fopen("/bin/ssh")` 成功、环境变量里有字符串含
+  `MobileSubstrate`、dyld 镜像名里含 `Substrate`。rootless 越狱三条都不命中，客户端会报
+  `"false"`。这张表同族还有 `+0x28`（0x10192b634）的越狱文件清单扫描，和 `+0x90`
+  （0x10192c1d8）的「方法实现符号名」解析。
+- **观察二：ALU 登录链路的 `isPrisonBreak` 走聚安全，但值是恒定的 0**。链路是
+  `aluSDK isPrisonBreak`（0x1026adec8）→ `aluDeviceInfoManager isPrisonBreak`
+  （0x102728ca0）→ `TBSecretMgr isRoot`（0x108f64ecc）→
+  `SecurityGuardManager.getInstance.getRootDetectComp.isRoot`。
+  `setIsPrisonBreak:` 全二进制有 10 个调用点，都在 ALU 的登录/注册/推荐请求构造里：
+  `GenerateUnifyLoginReqPb`、`startLoginRouterRpc:accessCode:skipOverseaMobile:completion:`、
+  `makeCdpReqInfo:`、`createRegisterReq`、`startRecommend:`、`sendLoginRecommendRpc:…`、
+  `UnifyRegisterAllReqPb writeToCodedOutputStream:` / `serializedSize`、`clearRuntimeConfig`、
+  `reqContextWithScreenWidth:screenHigh:`。**越狱状态跟着 ALU 的 protobuf 登录请求上传**，
+  但终点是桩：`SecurityGuardRootDetect -isRoot`（0x108542284）、
+  `SecurityGuardSimulatorDetect -isSimulator`（0x10853b1ac）、
+  `SecurityGuardOpenSimulatorDetect -isSimulator`（0x10854ec70）三个方法的外壳都是
+  `adr` + 字面量 `-389` + 存入的 `252` 三轮运算算出跳转地址，目标一律是函数末尾的
+  `mov w0,#0; ldp; add; ret`，不读文件、不枚举镜像。所以 `TBSecretMgr.isRoot` 恒为 0，
+  ALU 请求里的 `isPrisonBreak` 在这版里永远是 false。聚安全的根/模拟器检测已经收进
+  SecurityBody 的原生数据（`ISecurityGuardSecurityBody`、`SecurityBodyPlugin`），
+  ObjC 这几个组件只是兼容桩。
+- **观察三：MA hook 轮询的两级开关**。`pollingCheckHook` 先
+  `[self checkPollingHookEnable:jbFileCount]`；0x10192e924 的条件是 `enable` 为真，
+  或者 `jbFileCount != 0` 且 `enableByRisk` 为真，再要求 `pollingInterval > fuseInterval`。
+  开启后用 `CACurrentMediaTime` 夹住 `startHookDetect:`，耗时超过 `fuseInterval` 才把真实
+  `fuseCost` 放进 `hookDetectionFusedLog` 上传，否则传 0。
+- **观察四：要检查的方法清单由服务器下发**。`startHookDetect:`（0x10192f9bc）取
+  `APBlackBoxMAConfig.maSecurityModel.hookedDetectionDict` 和 `systemHookedDetectionDict`，
+  合并后交给 `introspectWithDict:`；判定方式是解析 IMP 的符号名，看是否以 base64 解出的
+  `SwizzlingMethod_` / `MsgForward_` 开头，命中置 `haveHookTarget`，名字含 `Frida` 置
+  `haveFrida`，最后组装 `method/class/hookType/bundleID/metricID/secMetricID` 字典，事件名
+  默认 `hookDetectionLog`。另有 `MobileAspectUtil microPageHookDetect:` 和混淆类
+  `soPbVFPGKFZVjtAT OhOXPBtZvSHnNXuD` 两个入口也调 `startHookDetect:`。
+- **观察五：越狱文件清单**（`_APSecurityUtilImpl +0x28`，`NSFileManager fileExistsAtPath:`）：
+  `/bin/ssh`、`/usr/sbin/frida-server`、`/bootstrap/inject_criticald`、`/Applications/Cydia.app`、
+  `/var/binpack/loaderd_hook`、`/.installed_unc0ver`、`/.installed_yaluX`、`/var/lib/cydia`、
+  `/usr/lib/libsubstitute.dylib`、`/.Fugu_installed`、`/etc/rc.d/substitute`。
+- **推论**：之前把 `isPrisonBreak` 当成一个开关是错的，它至少有两条独立实现；而这两条在
+  这版里都报 false（MA 只看 `/bin/ssh` 和 Substrate；聚安全的 ObjC 组件是桩）。
+  服务端如果知道设备越狱，证据不在客户端这两个布尔里，只能在 APDID token、
+  SecurityBody 的原生上报，或服务端已有的设备画像里。
+- **观察六：APDID 的生成链路**。`+[AccountAuthUtils getApdidToken]`（0x1025b7624，类方法挂在
+  元类上，普通脚本只读实例方法表会漏掉）→ `[aluSDK getAPDIDTokenSync]` →
+  `aluDeviceInfoManager.apdidToken`（0x102728190）→
+  `[ASSSecureSdk getTokenResult].vkeyidToken`；同族的 `apdid` 走 `getTokenResult` 的
+  `vkeyid`。`ASSSecureSdk` 自己的类方法表是空的（可能是 Swift 类），再往下没有 ObjC 层可读。
+- **观察七：`bioMetaInfo` 是能力描述，不是风险标记**。链路是
+  `+[AccountAuthUtils getBioMetaInfo]`（0x1025b769c）→ `VIVerifyCoreCPService` 的
+  `envInfoForLogin` → `+[VIEngine bioDataWithParams:]` → `VIModuleManager
+  getPrerequisitesByParams:` → `+[VIFaceModule prerequisitesWithPrerequisites:params:]`，
+  再按 `useNewBioMetaInfo` 走 `ZolozIdentityManager getCachedMetaInfo` 或
+  `BioAuthFacade getBioMetaInfo`，最后落到 `+[APBAuthEngine getBioMetaInfo]`
+  （0x103dc1db8）。这个函数（0x103dc23f4 起）用 `@"%@:%llu,%i"` 拼三样东西：
+  1. `ZolozMutableSetting.getInstance.bioAuthEngineVersion`（本机是 `4.12.0`）；
+  2. 引擎启动时间戳（毫秒，`NSDate date` 与缓存日期的 `timeIntervalSinceDate:` × 1000）；
+  3. 一个 32 位能力位掩码：基础必然带 `0x2`，`needLanguageCode` 另或进去，
+     Toyger `metaInfo` 里有 `LocalTemp` 时或 `0x400`，本路径再恒或 `0x8000`。
+  之后若 `APBDeviceInfo.getInstance.uid` 非空就追加 `,uid`；若 `grayModelPathName`
+  非空再追加一个字段（灰度模型路径名）。静态观察到的 `4.12.0:<ts>,32774,<uid>` 正好对上：
+  `32774 = 0x8006`，是「引擎能力 + 语言/本地临时模型 + 恒置位」的组合，**不含任何越狱、
+  调试或完整性标记**。同一个函数另有一条早就存在的 `@"%@:%llu"` 分支，把
+  `{fmt, sdkVersion}` 两键（值分别是整型格式号和同一时间戳）并进要返回的字典，
+  另一路用 64 位算法位（`Dark` 0x10000、`Pano` 0x8000、`Dragonfly` 0x2000、
+  `GrayNano` 0x200000000、`PhotoCollect` 0x800000000、`Desensit` 0x1000000000、
+  `Actions` 0x2000000000、`StateSec` 0x4000000000、`Palm` 0x10000000000，
+  以及 `ZDocFacade getMetaInfo` 命中时的 0x40000）拼 `%@:%llu`。
+  注意整条链只读本机版本号与算法列表，不读任何越狱痕迹。
+- **下一步**：`ASSSecureSdk getTokenResult` 再往下没有 ObjC 可读；先确认它是不是 Swift 类
+  （有无 `__swift5_*` 元数据），再决定 SecurityBody 原生上报还能不能静态看到。
+
+## 10. 静态：APDID 的静态信息里带着越狱判定码（2026-11-24）
+
+- **目标**：`apdidToken` 是这条链路上唯一具备设备唯一性的字段（第 4 节）。确认它是否编码了
+  越狱状态，以及客户端是否另有一条服务端可见的上报通道。
+- **方法**：从 `ASSSecureSdk` 往下拆，顺着静态信息收集器和 RPC 层走完整条链。
+- **观察一：APDID 的生成与缓存判断**。
+  `+[AccountAuthUtils getApdidToken]` → `aluSDK getAPDIDTokenSync` →
+  `aluDeviceInfoManager.apdidToken` → `+[ASSSecureSdk getTokenResult]`（0x1016dada0）→
+  `-[ASSSecurityManager getTokenResult]`（0x1016e1e6c）→ `getTokenResultFromCache` →
+  `getApdidToken:`（0x1016e4288）。`getApdidToken:` 先用 `ASSStaticInfoCollector`
+  （与 `getAllStaticRisk:` 0x1016e65cc 同一套）收集静态信息：
+  `generateStaticInfo:`、`updateIC4:`、`updateUserID:`、`updateAppInfo:`、
+  `updateDynamicInfo`、`updateBootTime`、`updateIncrementInfo`，再用
+  `getCurrentStaticInfoHash`（0x1016e8298）算 `stringFromSortedDictionary:` →
+  `sha1FromString:` 的哈希。哈希与 `modelCache.staticInfoHash` 相同、本地 token 非空、
+  环境模式未变时直接返回缓存 token；否则进入
+  `ASSNetworkCoordinator updateStaticInfo:withArgs:withModel:`（0x1016c77a4）。
+- **观察二：静态信息字段里的越狱码**。`generateEnvironmentInfo`（0x1016e8ab8）把
+  `checkJB`（0x1016e96ec）的返回值写到键 `IE2`；`updateDynamicInfo` 写
+  `IE18 = getRootEnhance`、`IE21 = getDeviceRiskLabel`；`updateIncrementInfo` 写
+  `IA5 = checkProfile`、`IC6 = checkOtherToken`。也就是说 IE2 参与静态哈希，
+  静态哈希一变化就触发新的 APDID 申请。
+- **观察三：请求里明文带着 IE2**。`generateStaticRequest:withArgs:withModel:`
+  （0x1016c78a0）构造 `ReportRequestPB` / `BizDataPB` / `DeviceDataPB`，并把静态信息字典
+  按 PB 属性名逐项拷贝；其中对 `IE2` 单独取值、`intValue` 后显式 `setIE2:`
+  （0x1016c7d14），`IE3` 按 `isEqualToString:@"1"` 转成 BOOL 后 `setIE3:`。
+  之后 `ASSRPCUpdater sendStaticRequest:`（0x1016ee504）调用
+  `TSCENTERReportPBService4IosV7 -reportData:`，并先
+  `DTRpcContext setRpcUsingRegionConf:@"CNT"`。这条上报走支付宝自己的 DT RPC，
+  **不经过 NSURLSession**——这解释了 0.0.8 为什么在出站摘要里看不到它。
+  响应由 `verifyNetworkResult:` 解析，token 经
+  `ASSStorageModel storageModelWithResponse:andHash:` 落盘，其中的 `vkeyidToken`
+  就是核身请求里的 `apdidToken`。
+- **观察四：`checkJB` 判什么**。`checkJB` 通过 `AliSecXSafeUtils sharedUtils`
+  （0x1016a6288，`malloc(0x10)` 出两槽 C++ 函数表）的第 0 槽（0x1016a62fc）求状态码：
+  1. 先用 `internal_DeviceInfo` 的机型判定，x86_64 / 模拟器直接返回 0；
+  2. 依次 `fopen(path,"r")`：`/Applications/Cydia.app`、`/bin/bash`、
+     `/usr/sbin/sshd`、`/etc/apt`，任一命中置 `2`；
+  3. 扫 `environ`，任一字符串含 `MobileSubstrate` / `mobilesubstrate` 置 `4`；
+  4. 往 `Documents/asdtemp` 写入 `com.alipay`，再
+     `mmap(NULL, 10, PROT_WRITE|PROT_EXEC, MAP_SHARED, fd, 0)`，成功置 `8`，
+     随即 `munmap` 并删除该文件；
+  5. 返回组合码（0/2/4/6/8/…），非零且落在 1..15 时还会走一遍 `reportJBError:`
+     拼 `@"%@%d,%@,%@"`（前缀、码、两个设备信息字符串）。
+  `internal_DeviceInfo isJailBreak`（0x1016a6d98）是另一个出口：模拟器返回 3，否则把
+  状态码折算成 `(码&7)?1:0 | (码>>2)&6`；但它在本二进制里只被
+  `AliSecXSafeUtils descriptor` 调用一次，没有别的消费者。
+- **观察五：另一条更强的根检测 `getRootEnhance`**。
+  `getRootEnhance`（0x1016e90f0）由 `APRiskConfigCenter` 的
+  `edge_dyn_sec_root_enhance` 开关控制（默认 1），命中时调用 C 函数 0x101798b30。
+  该函数在初始化时用一套自解密的字符串表（XOR 小变换，源串在 `__const`）在 `__bss`
+  里拼出 11 条路径，然后逐条 `access(path, 0)`（syscall 33）：`/Applications/Cydia.app`、
+  `/bin/bash`、`/usr/sbin/sshd`、`/etc/apt`、`/Applications/Sileo.app`、
+  `/usr/lib/libsubstrate.dylib`、`/usr/lib/TweakInject`、
+  `/usr/lib/TweakInject.dylib`、`/Library/TweakInject`、
+  `/Library/MobileSubstrate/DynamicLibraries`、
+  `/Library/MobileSubstrate/MobileSubstrate.dylib`。结果写成 `"0"`/`"1"` 存进 `IE18`。
+- **观察六：第二条上报通道**。`APSecRDS getPortalData`（0x1016b1f2c）和
+  `getPortalDataPB`（0x1016b37b4）也调用 `checkJB`，把它和传感器数据、Wi-Fi 的
+  BSSID/SSID（以及“是否拿到 BSSID”的 true/false）一起组进 RDS 请求。
+- **推论**：`clientInfo.apdidToken` 不是一个干净的不透明 ID。它绑定了一份包含 `IE2`
+  的静态信息哈希；只要这台设备向 TSCenter 上报过一次 APDID 静态信息，服务端就拿到了
+  明文越狱码。0.0.8 的“原生传输层看不到”这一块由此补上：越狱状态确实有客户端通道，
+  只是不在 certify 的 POST 里，也不在 `NSURLSession` 里。
+- **这版在本机可能取哪个值（静态不能定）**：文件表全是经典路径，rootless 越狱下
+  `/Applications/Cydia.app`、`/bin/bash`、`/usr/sbin/sshd`、`/etc/apt`、
+  `/Applications/Sileo.app`、`/usr/lib/*substrate*`、`TweakInject`、
+  `/Library/MobileSubstrate*` 都不存在；environ 里通常也没有 `MobileSubstrate`。
+  唯一可能命中的是第 4 条的可执行 mmap：如果越狱本体放开了“可写文件映射为可执行”的限制，
+  码会变成 8。这一条取决于内核层策略，静态读不出来，需要在设备上打印一次
+  `checkJB` 的返回值（或观察 `Documents/asdtemp` 是否被写出再删除）。
+- **下一步（静态）**：`TSCENTERReportPBService4IosV7 reportData:` 是 DT RPC 生成的
+  stub，再往下一层是 RPC 框架本身；`ASSSecureSdk` / `ASSStaticInfoCollector` 这条线上
+  剩下的可读点只有 `ASSCommon` 的 mode 与 `getAgentSwitch` 的域名切换，不影响结论。
+
 ## 结论与仍未解决的问题
 
 已确认：
@@ -214,19 +372,33 @@ certify 的 POST 只是没带它，服务端仍然可以在同一账号、同一
 2. 客户端在 `module/auth` 这一条请求里交给服务端的设备信息是完整可枚举的（见第 4 节），
    其中没有任何越狱标记。客户端确实存在 `isPrisonBreak` 这类字段（见第 7 节），但本次会话
    里既没有赋值也没有读取；`NSURLSession` 可见的出站流量里也没有出现（见第 8 节）。
+   **但另有通道**：APDID 的静态信息上报里有明文越狱判定码 `IE2`，经 DT RPC 发往
+   TSCenter（见第 10 节）。
 3. 这条链路上，本地 SecurityGuard / DTCTUInfo / ZOLOZ / Toyger / Tecla 越狱判定入口
    都没有被调用；ZOLOZ 从未启动。
 4. `module/query` 与 `module/auth` 携带的 `clientInfo` 逐字段相同，前者被正常处理、
    后者被拒绝，说明 auth 的判定不是这几个客户端字段的纯函数。
+5. 越狱标记有两条独立实现（见第 9 节）：MA 那条只看 `/bin/ssh` 和 Substrate；
+   ALU 登录链路那条走聚安全，但 `SecurityGuardRootDetect -isRoot` 等三个入口都是恒返回 0
+   的桩。这版里两条客户端标记都报 false。
+6. 另有一条独立的越狱判定（见第 10 节）：`ASSStaticInfoCollector checkJB` 返回状态码，
+   写进 APDID 静态信息的 `IE2`，并参与 `apdidToken` 的静态哈希；码非零时客户端会重新申请
+   token，届时 TSCenter 收到明文 `IE2`。所以 `apdidToken` 不是不透明的设备 ID，
+   它可以携带设备是否越狱的结论。
 
 未知：
 
-- 服务端依据哪一项判定「设备不支持」。唯一具备设备唯一性的是 `apdidToken`；
-  服务端可以拿它查自己的设备画像，画像内容客户端看不到。其余字段（机型、系统版本、
-  App 版本、`bioMetaInfo`）更像能力矩阵的输入。
-- `bioMetaInfo` 的第二个字段 `32774` 含义未知。若是能力位掩码，也可能直接参与判定。
-- 服务端画像里的越狱结论（如果有）是什么时候、由哪条通道上传的。携带 `isPrisonBreak`
-  的类集中在登录/风控通道，本次没有走；原生 RPC 传输层也还没有覆盖。
+- 服务端依据哪一项判定「设备不支持」。`apdidToken` 是唯一具备设备唯一性的字段，
+  而它绑定了一份包含 `IE2` 的静态哈希（见第 10 节）；服务端完全可以拿它查自己的设备画像
+  或直接读上报里的 `IE2`。其余字段（机型、系统版本、App 版本、`bioMetaInfo`）更像能力矩阵
+  的输入。
+- `checkJB` 在这台 rootless 设备上实际返回 0 还是 8（可执行 mmap 那一条），静态不能判定；
+  这决定 TSCenter 收到的 `IE2` 是否非零。
+- `bioMetaInfo` 的第二个字段 `32774`（0x8006）已查明是引擎能力位掩码（见第 9 节观察七），
+  不含越狱或调试标记；但它作为能力声明仍可能参与服务端的能力矩阵判断。
+- `SecurityGuardRootDetect -isRoot` 等入口已确认是恒返回 0 的桩（见第 9 节），聚安全那条
+  客户端标记不可用；服务端若能知道越狱，证据只能在 APDID 静态上报（第 10 节）、
+  SecurityBody 的原生数据或已有画像里。
 - 待做的对照：换一个刷脸入口（设备级 vs 订单级）；同一账号在未越狱设备上走同一入口。
 
 ## 复现方式

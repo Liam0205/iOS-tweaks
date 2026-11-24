@@ -204,7 +204,13 @@
 
 客户端确实有越狱标记通道：`aluDeviceInfoManager.isPrisonBreak`（BOOL）、`MOBILEAPPGwCommonReq.isPrisonBreak`（NSNumber）、`ANXRuntimeConfig` 的 `isPrisonBreak`/`isTrojan`，以及 `aluSDK`、`AUGUnifyLoginReq`、`ANXBusVerifyServiceModel`、`AntUserDefaultDelegate`、`MOBILEAPPCOMMONClientUpgradeReq`、`UnifyRegisterAllReqPb`。但 0.0.7 实测这些读写本次会话**全部零调用**；0.0.8 的 `NSURLSession` 出站摘要里只有一条 `mobilegw.alipay.com/mgw.htm`，不含设备字段，四条核身请求也没有 Cookie（`setApdidTokenCookie:` 被调 7 次但没上到这些请求）。`module/query` 与 `module/auth` 的 `clientInfo` 逐字段相同，前者被正常处理、后者被拒绝，说明判定不是这几个字段的纯函数。
 
-**可能的补法（未实施）**：「换一个刷脸入口」的对照在 12.12.56 上做不了——生物识别、生物支付、实名认证、安全中心等处都唤不起人脸认证，入口已收敛到 open-certify 这一条 H5 链路。剩下能验证的是登录链路：退出登录重登一次，看 `aluSDK` / `AUGUnifyLoginReq` 是否把 `isPrisonBreak` 置 1 并发出去（会动账号状态，需用户同意）。另外可以从 `bioMetaInfo` 第二个字段 `32774` 的生成处确认它是不是能力位掩码。要覆盖原生 RPC 传输层，得挂支付宝自己的 HTTP 客户端，而不是 `NSURLSession`。同一账号在未越狱设备上走同一入口仍是最终对照，但需要第二台设备。
+2026-11-24 的静态分析把标记来源拆成了两条：MA 那条只看 `fopen("/bin/ssh")` 和 Substrate，rootless 设备报 false；ALU 登录链路是 `aluSDK isPrisonBreak` → `aluDeviceInfoManager isPrisonBreak` → `TBSecretMgr isRoot` → 聚安全 `SecurityGuardRootDetect -isRoot`，`setIsPrisonBreak:` 全二进制 10 个调用点都在登录/注册/推荐请求构造里。但 `SecurityGuardRootDetect -isRoot`、`SecurityGuardSimulatorDetect -isSimulator`、`SecurityGuardOpenSimulatorDetect -isSimulator` 三个入口都是混淆外壳包着的桩：算开跳转后落到 `mov w0,#0; ret`，不读任何文件或全局变量。所以 `TBSecretMgr.isRoot` 恒为 0，ALU 请求里的 `isPrisonBreak` 在这版里永远是 false。聚安全的根/模拟器检测已收进 SecurityBody 的原生数据。这条链本次会话也没走过（已登录直接核身）。
+
+同日另一条线也查清了：`bioMetaInfo` 里的 `32774`（0x8006）不是风险标记，而是 `+[APBAuthEngine getBioMetaInfo]` 用 `@"%@:%llu,%i"` 拼出的引擎能力位掩码，另外三段是引擎版本 4.12.0、引擎启动时间戳和可选的 `APBDeviceInfo uid`/灰度模型路径。整条链只读版本号、算法列表和设备 uid。
+
+**已有客户端→服务端的明文通道**：`ASSSecurityManager getApdidToken:` 用 `ASSStaticInfoCollector` 收集静态信息，`generateEnvironmentInfo` 把 `checkJB` 的状态码写进 `IE2`；静态哈希（SHA1）包含 IE2，哈希一变就触发新的 APDID 申请。请求走 `ASSNetworkCoordinator` → `ASSRPCUpdater sendStaticRequest:` → `TSCENTERReportPBService4IosV7 -reportData:`（DT RPC，不经 `NSURLSession`），`DeviceDataPB` 里显式 `setIE2:`。`checkJB` 的判定是文件表（Cydia/`/bin/bash`/sshd/`/etc/apt`）、environ 里的 `MobileSubstrate`、以及向 `Documents/asdtemp` 写文件后做 `PROT_WRITE|PROT_EXEC` 的 mmap；另有 `getRootEnhance`（`edge_dyn_sec_root_enhance` 开关，默认开）用 `access()` 扫 11 条 Jailbreak/TweakInject 路径，结果写 `IE18`。`APSecRDS getPortalData` 也调用 `checkJB`，是第二条通道。
+
+**可能的补法（未实施）**：静态侧能看的已经看完，剩下两件事只能上设备验证。第一，打印一次 `ASSStaticInfoCollector checkJB` 的返回值（或观察 `Documents/asdtemp` 是否被写出再删除），确认这台 rootless 设备是 `0` 还是 `8`——这决定 TSCenter 收到的 `IE2` 是否非零。第二，「换一个刷脸入口」的对照在 12.12.56 上做不了——生物识别、生物支付、实名认证、安全中心等处都唤不起人脸认证，入口已收敛到 open-certify 这一条 H5 链路。登录链路那条也可以顺带看：退出登录重登一次，观察 `aluSDK` / `AUGUnifyLoginReq` 是否把 `isPrisonBreak` 置 1 并发出去（会动账号状态，需用户同意）。同一账号在未越狱设备上走同一入口仍是最终对照，但需要第二台设备。
 
 **详见**：`alipaydiag/analysis.md`、`llmdoc/reference/alipaydiag-detection-vectors.md`。
 
