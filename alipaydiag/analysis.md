@@ -332,6 +332,8 @@ certify 的 POST 只是没带它，服务端仍然可以在同一账号、同一
   也就是说，本机在第一次取 APDID（核身请求里就带着它）之前，`checkJB` 已经跑过。
   先前用 `find_calls.py` 查 `initializeSecuritySDKTask:` 得到 0 个调用点是假阴性：
   该脚本只统计 `bl`，漏了尾调用 `b`；把尾跳转一起统计就能看到上面四个调用点。
+  该脚本已修正，复查后四个调用点与 `getApdidToken:`、`getAllStaticRisk:` 的归属都与
+  反汇编一致。
 - **观察三之二：行为上报是第二条 TSCenter 通道**。
   `tscenterdataBehaviorReportPbService upload:`（0x1016dbcf4）先把入参 JSON 解析成
   字典，再调 `ASSSecurityManager getAllStaticRisk:`（0x1016e65cc，同一套静态信息，
@@ -368,13 +370,14 @@ certify 的 POST 只是没带它，服务端仍然可以在同一账号、同一
   的静态信息哈希；只要这台设备向 TSCenter 上报过一次 APDID 静态信息，服务端就拿到了
   明文越狱码。0.0.8 的“原生传输层看不到”这一块由此补上：越狱状态确实有客户端通道，
   只是不在 certify 的 POST 里，也不在 `NSURLSession` 里。
-- **这版在本机可能取哪个值（静态不能定）**：文件表全是经典路径，rootless 越狱下
-  `/Applications/Cydia.app`、`/bin/bash`、`/usr/sbin/sshd`、`/etc/apt`、
-  `/Applications/Sileo.app`、`/usr/lib/*substrate*`、`TweakInject`、
-  `/Library/MobileSubstrate*` 都不存在；environ 里通常也没有 `MobileSubstrate`。
-  唯一可能命中的是第 4 条的可执行 mmap：如果越狱本体放开了“可写文件映射为可执行”的限制，
-  码会变成 8。这一条取决于内核层策略，静态读不出来，需要在设备上打印一次
-  `checkJB` 的返回值（或观察 `Documents/asdtemp` 是否被写出再删除）。
+- **这版在本机可能取哪个值（静态不能定）**：`/Applications/Cydia.app`、`/usr/sbin/sshd`、
+  `/etc/apt`、`/Applications/Sileo.app`、`/usr/lib/*substrate*`、`TweakInject`、
+  `/Library/MobileSubstrate*` 在 rootless 越狱下都不存在；environ 里通常也没有
+  `MobileSubstrate`。`/bin/bash` 要看系统卷是否自带——越狱安装的 bash 一般在
+  `/var/jb/usr/bin/bash`，不会被这个绝对路径命中。因此可能命中的只剩两条：
+  第 2 条的 `/bin/bash`（若系统卷有它）和第 4 条的可执行 mmap。第 4 条取决于内核层的
+  代码签名执行限制是否被越狱放开，静态读不出来；需要在设备上打印一次 `checkJB` 的返回值
+  （或观察 `Documents/asdtemp` 是否被写出再删除）。
 - **下一步（静态）**：`TSCENTERReportPBService4IosV7 reportData:` 是 DT RPC 生成的
   stub，再往下一层是 RPC 框架本身；`ASSSecureSdk` / `ASSStaticInfoCollector` 这条线上
   剩下的可读点只有 `ASSCommon` 的 mode 与 `getAgentSwitch` 的域名切换，不影响结论。
@@ -402,13 +405,17 @@ certify 的 POST 只是没带它，服务端仍然可以在同一账号、同一
 - **`AliSecXDeviceInfo isJailBreak` 是死代码**。它只转发到
   `internal_DeviceInfo isJailBreak`，而后者只被 `AliSecXSafeUtils descriptor` 调用；
   全二进制没有别的消费者。
+- **UA 不是越狱通道**。核身请求的 UA 由 Nebula 的 UA 构造代码拼出（`RVKType(%d)`
+  模板在 0x107a08080）：`RVKType` 的值取自 `expandParams` 的
+  `kPSDSessionPSDType`（会话参数，`intValue`），`AlipayDefined(nt:%@,…)` 只有网络类型
+  与窗口参数（宽|高|缩放）。UA 里没有设备风险或越狱字段。
 - **工具修正**：`find_calls.py` 有两个盲区。一是“调用点归属”用 `imps.txt` 二分查找，
   而 `imps.txt` 只收了实例方法，漏掉元类上的类方法，所以当真实属主是类方法时会报到
   前一个实例方法（例如 `generateStaticRequest` 里的调用被误标成
   `NativeUmidTokenProvider asyncPersist:sample:`）。二是调用点扫描只统计 `bl`，
   漏掉尾调用 `b` 到跳板的情况——`initializeSecuritySDKTask:`、`initSecureSDKAndModel`
-  都属于这一类，第一次扫描时都被误判成 0 调用点。查可达性时两种分支都要算，
-  关键结论要用 `dis.py` 反汇编确认。
+  都属于这一类，第一次扫描时都被误判成 0 调用点（脚本已补上尾调用统计）。查可达性时
+  两种分支都要算，关键结论要用 `dis.py` 反汇编确认。
 - **小结**：从客户端角度，越狱状态能到达服务端的通道至少有五条——APDID 静态信息
   `IE2`（DT RPC，第 10 节）、TSCenter 行为上报 `alipay.security.edge.behavior.report.pb`
   （同一份静态信息，第 10 节观察三之二）、RDS 页面数据（`APSecRDS checkJB`）、
@@ -425,7 +432,8 @@ certify 的 POST 只是没带它，服务端仍然可以在同一账号、同一
    其中没有任何越狱标记。客户端确实存在 `isPrisonBreak` 这类字段（见第 7 节），但本次会话
    里既没有赋值也没有读取；`NSURLSession` 可见的出站流量里也没有出现（见第 8 节）。
    **但另有通道**：APDID 的静态信息上报里有明文越狱判定码 `IE2`，经 DT RPC 发往
-   TSCenter（见第 10 节）。
+   TSCenter（见第 10 节）。UA 本身也已排除：`RVKType` 取自会话参数
+   `kPSDSessionPSDType`，不是设备风险值（见第 11 节）。
 3. 这条链路上，本地 SecurityGuard / DTCTUInfo / ZOLOZ / Toyger / Tecla 越狱判定入口
    都没有被调用；ZOLOZ 从未启动。
 4. `module/query` 与 `module/auth` 携带的 `clientInfo` 逐字段相同，前者被正常处理、
@@ -444,8 +452,8 @@ certify 的 POST 只是没带它，服务端仍然可以在同一账号、同一
   而它绑定了一份包含 `IE2` 的静态哈希（见第 10 节）；服务端完全可以拿它查自己的设备画像
   或直接读上报里的 `IE2`。其余字段（机型、系统版本、App 版本、`bioMetaInfo`）更像能力矩阵
   的输入。
-- `checkJB` 在这台 rootless 设备上实际返回 0 还是 8（可执行 mmap 那一条），静态不能判定；
-  这决定 TSCenter 收到的 `IE2` 是否非零。
+- `checkJB` 在这台 rootless 设备上实际返回什么（`/bin/bash` 与可执行 mmap 两条都可能命中，
+  组合是 0/2/8/10 之一），静态不能判定；这决定 TSCenter 收到的 `IE2` 是否非零。
 - `bioMetaInfo` 的第二个字段 `32774`（0x8006）已查明是引擎能力位掩码（见第 9 节观察七），
   不含越狱或调试标记；但它作为能力声明仍可能参与服务端的能力矩阵判断。
 - `SecurityGuardRootDetect -isRoot` 等入口已确认是恒返回 0 的桩（见第 9 节），聚安全那条

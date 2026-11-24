@@ -52,7 +52,9 @@
 
 ## 已确认的排除项
 
-- 请求体与请求头里没有明文的越狱 / root / 调试标记。
+- 请求体与请求头里没有明文的越狱 / root / 调试标记。UA 也不是通道：`RVKType(%d)` 的值
+  取自 Nebula `expandParams` 的 `kPSDSessionPSDType`（会话参数），`AlipayDefined(nt:…,ws:…)`
+  只有网络类型与窗口宽高/缩放。
 - 空 `umidToken` 不是环境异常：`-[AccountAuthFrameworkServiceImp getUmidToken]` 返回正常
   token，`getMetaInfo` 本来就不含该键。
 - 这条链路上零调用的本地入口：SecurityGuard（Manager/RootDetect/SimulatorDetect）、
@@ -221,8 +223,11 @@ Wi-Fi BSSID/SSID 一起组进 RDS 请求，是第二条上报通道。
 
 结论：`apdidToken` 不是一个干净的不透明 ID。它绑定一份包含 `IE2` 的静态哈希，
 码一变就触发新的 APDID 申请；TSCenter 在申请请求里收到明文 `IE2`。在 rootless 设备上，
-前三条文件/环境检查通常都不命中，唯一可能命中第 4 条的可执行 mmap（码 8），
-这取决于越狱本体是否放开“可写文件映射为可执行”的限制，需要运行时才能确认。
+Cydia、sshd、`/etc/apt`、Sileo、Substrate、TweakInject 这些路径都不在，environ 里通常
+也没有 `MobileSubstrate`；`/bin/bash` 要看系统卷是否自带（越狱的 bash 在
+`/var/jb/usr/bin/bash`，不会被绝对路径命中）。因此可能命中的是 `/bin/bash`（码 2）和
+可执行 mmap（码 8），取决于系统卷内容和越狱本体是否放开“可写文件映射为可执行”，
+需要运行时才能确认。
 
 `bioMetaInfo` 的第二个字段 `32774`（0x8006）已查明：它由
 `+[APBAuthEngine getBioMetaInfo]`（0x103dc1db8）拼出 `@"%@:%llu,%i"`，三个值依次是
@@ -288,10 +293,10 @@ APDID 的生成链路已完整打通：`+[AccountAuthUtils getApdidToken]`（0x1
 ObjC 选择器 / CFString / 类名，`find_calls.py` 按选择器找全部调用点并映射到方法，
 `dumpdata.py` 读指针表与字符串，`imps.txt` 是全量实例方法地址表。Ghidra 12.2
 在这个二进制上全量分析会 900 秒超时，ObjC 消息分析跑不完，查方法调用者要靠上面两个脚本。
-注意 `find_calls.py` 有两个盲区：属主映射只覆盖实例方法，真实属主是类方法时会报到前一个
-实例方法；调用点扫描只统计 `bl`，漏掉尾调用 `b` 到跳板（`initializeSecuritySDKTask:`、
-`initSecureSDKAndModel` 都因此一度被误判成 0 调用点）。归属名只作提示，可达性要同时算
-`b`/`bl`，关键结论用 `dis.py` 确认。
+注意 `find_calls.py` 原先有两个盲区，现都已处理：属主映射只覆盖实例方法，真实属主是类方法时
+会报到前一个实例方法（仍未改，归属名只作提示）；调用点扫描原来只统计 `bl`，漏掉尾调用 `b`
+到跳板（`initializeSecuritySDKTask:`、`initSecureSDKAndModel` 都因此一度被误判成 0 调用点），
+已补上尾调用统计并复查。关键结论仍要用 `dis.py` 确认。
 
 ## 详见
 
