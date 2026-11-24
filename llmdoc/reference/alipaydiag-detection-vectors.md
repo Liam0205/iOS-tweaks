@@ -289,6 +289,13 @@ APDID 的生成链路已完整打通：`+[AccountAuthUtils getApdidToken]`（0x1
 `cls_methods.py` 能读到；再往下是 DT RPC 框架和 RPC stub，没有更多 ObjC 层可读逻辑。
 `bioMetaInfo` 里 `32774` 的来源也已查明（见上）。
 
+`__LINKEDIT` 里还有一条死路，记下来避免重走：文件 0x16dc5a60 一带有 `jailbreak_time`、
+`jb_port`、`emulator`、`vpn_state`、`innerstatus`、`risk_result_*`、`apply_patch_json`、
+`create_context` 这类像风险字段的名字，位置落在 `LC_DYLD_INFO_ONLY` 声明的导出表范围内。
+按 dyld 导出表格式完整走一遍（1672 个导出、2515 个节点，只占前 73KB）不触达这些名字；
+`LC_SYMTAB` 的 7234 条名字、代码里的 `adrp+add`/`adrp+ldr`、32/64 位指针值也都没有指向它们。
+它是链接器留在 `__LINKEDIT` 里的无引用字符串池，dyld 和 App 代码都不读，不是上报通道。
+
 静态分析工具在仓库外（`/var/tmp/alipay/`，未进 git）：`dis.py` 做带注释反汇编并还原
 ObjC 选择器 / CFString / 类名，`find_calls.py` 按选择器找全部调用点并映射到方法，
 `dumpdata.py` 读指针表与字符串，`imps.txt` 是全量实例方法地址表。Ghidra 12.2

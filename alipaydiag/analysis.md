@@ -416,11 +416,28 @@ certify 的 POST 只是没带它，服务端仍然可以在同一账号、同一
   漏掉尾调用 `b` 到跳板的情况——`initializeSecuritySDKTask:`、`initSecureSDKAndModel`
   都属于这一类，第一次扫描时都被误判成 0 调用点（脚本已补上尾调用统计）。查可达性时
   两种分支都要算，关键结论要用 `dis.py` 反汇编确认。
+- **`__LINKEDIT` 里有一批像风险字段的名字，但没有任何引用**。`jailbreak_time`、
+  `jb_port`、`emulator`、`vpn_state`、`innerstatus`、`risk_result_*`、`utsname_version`、
+  `apply_patch_json`、`create_context`、`post_useraction`、`update_crypt_resource`
+  这些字符串在整个文件里各只出现一次，位置在 `__LINKEDIT`（文件偏移 0x16dc5a60 一带），
+  落在 `LC_DYLD_INFO_ONLY` 声明的导出表范围（0x16861a80 起 0x56cbe8 字节）里。
+  一度以为它们是导出符号名，按 dyld 导出表的格式完整走了一遍：1672 个导出、2515 个节点，
+  实际只占前 73KB；这些名字不在任何一条可达的导出路径上。`LC_SYMTAB` 的 7234 条符号名
+  里也没有；全二进制没有一条 `adrp+add`/`adrp+ldr` 指向它们的虚拟地址（0x117435a50 一带），
+  也没有任何 32/64 位指针值等于这些地址。同一区域还混着 `DefaultProvider`、
+  `TRUSTED_CRYPTO_MODE_BS_AES_128` 之类的符号碎片。结论是链接器留在 `__LINKEDIT` 里的
+  无引用字符串池（声明的导出表大小远大于实际 trie，余下的空间被这些内容占着），
+  dyld 不会读，App 代码也没有引用，不是一条上报通道。
 - **小结**：从客户端角度，越狱状态能到达服务端的通道至少有五条——APDID 静态信息
   `IE2`（DT RPC，第 10 节）、TSCenter 行为上报 `alipay.security.edge.behavior.report.pb`
   （同一份静态信息，第 10 节观察三之二）、RDS 页面数据（`APSecRDS checkJB`）、
   AIX 特征/采样（`mf_hardware_isroot`）、VI 的 `VISimModule` envData（`"root"`）。
   这些在本机都取决于文件存在性或可执行 mmap，前几条的文件表都不含 rootless 的 `/var/jb` 前缀。
+- **静态分析的边界**：到这里，客户端二进制里与「越狱→服务端」有关的入口、取值条件、
+  序列化字段和上报 RPC 都已展开；再往下的两个问题无法靠静态回答——`checkJB` 在本机的
+  实际返回值（要读设备），以及服务端是否拿 `IE2` 或设备画像来判定
+  `DEVICE_NOT_SUPPORT`（在服务端策略里）。另外 SecurityBody 的原生数据与
+  `ASSSecureSdk` 以外的一些 native 组件没有 ObjC 层可读，本方法覆盖不到。
 
 ## 结论与仍未解决的问题
 
