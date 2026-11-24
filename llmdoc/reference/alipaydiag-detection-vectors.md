@@ -223,6 +223,25 @@ Wi-Fi BSSID/SSID 一起组进 RDS 请求，是第二条上报通道。
 `ZolozIdentityManager getCachedMetaInfo` 或 `BioAuthFacade getBioMetaInfo` →
 `+[APBAuthEngine getBioMetaInfo]`。
 
+### 另外三个越狱取值点
+
+- `AIXHardwareRootFeature`（端上风控特征）：类方法 `isJailbreak` 检查
+  `/private/var/lib/apt/` 与 `/Applications/Cydia.app`，特征名 `mf_hardware_isroot`；
+  被 `AIXHardwareRootFeature` / `AIXHardwareStatusFeature` 的 `rawDataOutput:` 和
+  ZOLOZ 的 `VISZClientDataManager fillData` 消费，后者把 `"root" = "1"/"0"` 写进
+  `VISimModule` 的 envData。AIX 特征按服务端下发的场景注册，采样上传是否包含它无法静态证明。
+- `APSecRDS checkJB`：RDS 页面数据（zip + 加密 + 签名）里含 checkJB 结果，由
+  `onPageEndWithView:user:` → `onPageEndZipDataWithView:user:` →
+  `encryptAndZipAndSignRds` 生成，交给 H5 页面；页面是否把它带进请求由页面脚本决定。
+- `AliSecXDeviceInfo isJailBreak`：只转发到 `internal_DeviceInfo isJailBreak`，
+  后者只被 `AliSecXSafeUtils descriptor` 调用，全二进制没有别的消费者，等于死代码。
+
+MA 的 `MADetectJailbroken` / `MADetectJailbrokenV2` 分别指向 `_APSecurityUtilImpl`
+函数表的 `+0x20` / `+0x28`，就是上文那两条弱检查，没有新逻辑，也没有 ObjC 调用点。
+
+在 rootless 设备上，这几处文件表都是经典路径（`/Applications/Cydia.app`、
+`/private/var/lib/apt/`、`/usr/lib/*substrate*` 等），不含 `/var/jb` 前缀，通常都不命中。
+
 与网商银行的差别：支付宝没有 `ma_jbcheck_use_new`、`kerXbsLCpwutSJRB`、
 `_MASecurityUtilImpl` 这一套路径 + unlink 检查；两家同属 SecurityGuard + ZOLOZ 体系，
 但集成方式不同。
@@ -251,10 +270,12 @@ APDID 的生成链路已完整打通：`+[AccountAuthUtils getApdidToken]`（0x1
 
 静态分析工具在仓库外（`/var/tmp/alipay/`，未进 git）：`dis.py` 做带注释反汇编并还原
 ObjC 选择器 / CFString / 类名，`find_calls.py` 按选择器找全部调用点并映射到方法，
-`imps.txt` 是全量方法地址表。Ghidra 12.2 在这个二进制上全量分析会 900 秒超时，
-ObjC 消息分析跑不完，查方法调用者要靠上面两个脚本。
+`dumpdata.py` 读指针表与字符串，`imps.txt` 是全量实例方法地址表。Ghidra 12.2
+在这个二进制上全量分析会 900 秒超时，ObjC 消息分析跑不完，查方法调用者要靠上面两个脚本。
+注意 `find_calls.py` 的属主映射只覆盖实例方法：真实属主是类方法时会报到前一个实例方法，
+归属名只作提示，关键结论要用 `dis.py` 确认。
 
 ## 详见
 
-- `alipaydiag/analysis.md`：逐轮实验（假设 / 验证 / 观察 / 推论），第 9 节是这一轮静态分析
+- `alipaydiag/analysis.md`：逐轮实验（假设 / 验证 / 观察 / 推论），第 9–11 节是这一轮静态分析
 - `llmdoc/memory/doc-gaps.md`：服务端判定依据未定位这一条

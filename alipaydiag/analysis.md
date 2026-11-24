@@ -363,6 +363,39 @@ certify 的 POST 只是没带它，服务端仍然可以在同一账号、同一
   stub，再往下一层是 RPC 框架本身；`ASSSecureSdk` / `ASSStaticInfoCollector` 这条线上
   剩下的可读点只有 `ASSCommon` 的 mode 与 `getAgentSwitch` 的域名切换，不影响结论。
 
+## 11. 静态：其余越狱信号的消费方（2026-11-24）
+
+第 10 节之外，全二进制里还能找到几处独立的越狱取值点。它们都只读本机文件或环境，
+在本机的取值同样取决于文件是否存在。
+
+- **MA 的两个公开入口没有新东西**。`APSecurityUtilityServiceImpl MADetectJailbroken`
+  （0x10193d98c）直接调 `_APSecurityUtilImpl.shared` 函数表 `+0x20`，
+  `MADetectJailbrokenV2`（0x10193d9b0）调 `+0x28`，就是第 9 节已经拆开的那两条弱检查
+  （`fopen("/bin/ssh")`/Substrate 与越狱文件清单）。两者在全二进制里没有 ObjC 调用点，
+  正常业务不直接使用。
+- **AIX 风控特征 `AIXHardwareRootFeature`**。类方法 `isJailbreak`（0x1073c69d0）用
+  `NSFileManager fileExistsAtPath:` 检查 `/private/var/lib/apt/` 和
+  `/Applications/Cydia.app`；`name` 返回特征名 `mf_hardware_isroot`。
+  它被三个地方消费：`AIXHardwareRootFeature rawDataOutput:`、
+  `AIXHardwareStatusFeature rawDataOutput:`，以及 ZOLOZ 的
+  `VISZClientDataManager fillData`（0x1092ef4a8）。后者把结果写成 `"root" = "1"/"0"`
+  放进 `VISimModule` 的 envData。AIX 是端上风控/端智能引擎，特征按服务端下发的场景注册，
+  采样上传（`AIXSampleManager` 的 `flushSampleToUploadZoneByInterval`、
+  `needForwardUploadSample`）是否带这个特征取决于注册的场景，静态不能证明。
+  在本机上这两条路径都不存在，特征值应为 `"0"`。
+- **`AliSecXDeviceInfo isJailBreak` 是死代码**。它只转发到
+  `internal_DeviceInfo isJailBreak`，而后者只被 `AliSecXSafeUtils descriptor` 调用；
+  全二进制没有别的消费者。
+- **工具修正**：`find_calls.py` 的“调用点归属”用 `imps.txt` 二分查找，而 `imps.txt`
+  只收了实例方法，漏掉元类上的类方法，所以当真实属主是类方法时会报到前一个实例方法
+  （例如 `generateStaticRequest` 里的调用被误标成 `NativeUmidTokenProvider
+  asyncPersist:sample:`）。查选择器调用点时，归属名只能当提示，关键结论要用
+  `dis.py` 反汇编确认。
+- **小结**：从客户端角度，越狱状态能到达服务端的通道至少有四条——APDID 静态信息
+  `IE2`（DT RPC，第 10 节）、RDS 页面数据（`APSecRDS checkJB`）、AIX 特征/采样
+  （`mf_hardware_isroot`）、VI 的 `VISimModule` envData（`"root"`）。四条在本机都取决于
+  文件存在性或可执行 mmap，前三条的文件表都不含 rootless 的 `/var/jb` 前缀。
+
 ## 结论与仍未解决的问题
 
 已确认：
