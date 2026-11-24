@@ -321,6 +321,22 @@ certify 的 POST 只是没带它，服务端仍然可以在同一账号、同一
   响应由 `verifyNetworkResult:` 解析，token 经
   `ASSStorageModel storageModelWithResponse:andHash:` 落盘，其中的 `vkeyidToken`
   就是核身请求里的 `apdidToken`。
+- **观察三补充：APDID 静态上报确实会跑**。`getApdidToken:` 的调用者是
+  `initializeSecuritySDKTask:`；后者又被 `ASSSecurityManager init:parameters:callback:`、
+  `init:utdid:tid:callback:`、`initToken:appKeyClient:callback:`、
+  `firstLaunchOperationTask` 以尾跳转（`b`，不是 `bl`）调用。SDK 初始化入口在 ALU：
+  `aluDeviceInfoManager sharedInstance` 的 `dispatch_once` 块在 `alloc_init` 之后
+  尾调 `initSecureSDKAndModel` → `doSecureSDKAndModel` → `doInitSecureSDK` →
+  `[ASSSecureSdk initToken:parameters:callback:]`；登录时
+  `ALUTrustLoginManager doLoginWith:password:...` 也会再调一次 `doInitSecureSDK:`。
+  也就是说，本机在第一次取 APDID（核身请求里就带着它）之前，`checkJB` 已经跑过。
+  先前用 `find_calls.py` 查 `initializeSecuritySDKTask:` 得到 0 个调用点是假阴性：
+  该脚本只统计 `bl`，漏了尾调用 `b`；把尾跳转一起统计就能看到上面四个调用点。
+- **观察三之二：行为上报是第二条 TSCenter 通道**。
+  `tscenterdataBehaviorReportPbService upload:`（0x1016dbcf4）先把入参 JSON 解析成
+  字典，再调 `ASSSecurityManager getAllStaticRisk:`（0x1016e65cc，同一套静态信息，
+  含 IE2），然后用 `alipay.security.edge.behavior.report.pb` 的 DT RPC 发出
+  （返回类型 `tscenterdataBehaviorPbResultPB`）。这条路径与 APDID 申请相互独立。
 - **观察四：`checkJB` 判什么**。`checkJB` 通过 `AliSecXSafeUtils sharedUtils`
   （0x1016a6288，`malloc(0x10)` 出两槽 C++ 函数表）的第 0 槽（0x1016a62fc）求状态码：
   1. 先用 `internal_DeviceInfo` 的机型判定，x86_64 / 模拟器直接返回 0；
@@ -386,15 +402,18 @@ certify 的 POST 只是没带它，服务端仍然可以在同一账号、同一
 - **`AliSecXDeviceInfo isJailBreak` 是死代码**。它只转发到
   `internal_DeviceInfo isJailBreak`，而后者只被 `AliSecXSafeUtils descriptor` 调用；
   全二进制没有别的消费者。
-- **工具修正**：`find_calls.py` 的“调用点归属”用 `imps.txt` 二分查找，而 `imps.txt`
-  只收了实例方法，漏掉元类上的类方法，所以当真实属主是类方法时会报到前一个实例方法
-  （例如 `generateStaticRequest` 里的调用被误标成 `NativeUmidTokenProvider
-  asyncPersist:sample:`）。查选择器调用点时，归属名只能当提示，关键结论要用
-  `dis.py` 反汇编确认。
-- **小结**：从客户端角度，越狱状态能到达服务端的通道至少有四条——APDID 静态信息
-  `IE2`（DT RPC，第 10 节）、RDS 页面数据（`APSecRDS checkJB`）、AIX 特征/采样
-  （`mf_hardware_isroot`）、VI 的 `VISimModule` envData（`"root"`）。四条在本机都取决于
-  文件存在性或可执行 mmap，前三条的文件表都不含 rootless 的 `/var/jb` 前缀。
+- **工具修正**：`find_calls.py` 有两个盲区。一是“调用点归属”用 `imps.txt` 二分查找，
+  而 `imps.txt` 只收了实例方法，漏掉元类上的类方法，所以当真实属主是类方法时会报到
+  前一个实例方法（例如 `generateStaticRequest` 里的调用被误标成
+  `NativeUmidTokenProvider asyncPersist:sample:`）。二是调用点扫描只统计 `bl`，
+  漏掉尾调用 `b` 到跳板的情况——`initializeSecuritySDKTask:`、`initSecureSDKAndModel`
+  都属于这一类，第一次扫描时都被误判成 0 调用点。查可达性时两种分支都要算，
+  关键结论要用 `dis.py` 反汇编确认。
+- **小结**：从客户端角度，越狱状态能到达服务端的通道至少有五条——APDID 静态信息
+  `IE2`（DT RPC，第 10 节）、TSCenter 行为上报 `alipay.security.edge.behavior.report.pb`
+  （同一份静态信息，第 10 节观察三之二）、RDS 页面数据（`APSecRDS checkJB`）、
+  AIX 特征/采样（`mf_hardware_isroot`）、VI 的 `VISimModule` envData（`"root"`）。
+  这些在本机都取决于文件存在性或可执行 mmap，前几条的文件表都不含 rootless 的 `/var/jb` 前缀。
 
 ## 结论与仍未解决的问题
 

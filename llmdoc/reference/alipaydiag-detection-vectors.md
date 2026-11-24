@@ -182,6 +182,20 @@ ObjC 这几个组件只作为兼容桩保留。
 `DTRpcContext setRpcUsingRegionConf:@"CNT"`。这条链路走支付宝自己的 DT RPC，
 **不经过 `NSURLSession`**，所以 0.0.8 的出站摘要看不到它。
 
+触发路径：`getApdidToken:` 由 `ASSSecurityManager initializeSecuritySDKTask:` 调用，
+后者被 `init:parameters:callback:`、`init:utdid:tid:callback:`、
+`initToken:appKeyClient:callback:`、`firstLaunchOperationTask` 以尾跳转（`b`）调用。
+SDK 初始化来自 ALU：`aluDeviceInfoManager sharedInstance` 的 `dispatch_once` 块在
+`alloc_init` 后尾调 `initSecureSDKAndModel` → `doSecureSDKAndModel` →
+`doInitSecureSDK` → `[ASSSecureSdk initToken:parameters:callback:]`；登录时
+`ALUTrustLoginManager doLoginWith:password:...` 会再调一次 `doInitSecureSDK:`。
+所以第一次取 APDID 时，`checkJB` 已经执行过。
+
+第二条 TSCenter 通道：`tscenterdataBehaviorReportPbService upload:`（0x1016dbcf4）
+把入参 JSON 解析成字典后调 `ASSSecurityManager getAllStaticRisk:`（0x1016e65cc，
+同一份静态信息，含 IE2），再用 `alipay.security.edge.behavior.report.pb` 的 DT RPC
+发出，与 APDID 申请相互独立。
+
 `checkJB`（0x1016e96ec）经 `AliSecXSafeUtils sharedUtils` 的 C++ 函数表第 0 槽
 （0x1016a62fc）求状态码：
 
@@ -264,16 +278,20 @@ APDID 的生成链路已完整打通：`+[AccountAuthUtils getApdidToken]`（0x1
 → `+[ASSSecureSdk getTokenResult]`（0x1016dada0）→
 `-[ASSSecurityManager getTokenResult]` → `getApdidToken:` →
 `ASSStaticInfoCollector` → `ASSNetworkCoordinator` → `ASSRPCUpdater sendStaticRequest:`
-→ `TSCENTERReportPBService4IosV7 reportData:`。`ASSSecureSdk` 的 `getTokenResult` 等
-类方法挂在元类上，`cls_methods.py` 能读到；再往下是 DT RPC 框架和 RPC stub，
-没有更多 ObjC 层可读逻辑。`bioMetaInfo` 里 `32774` 的来源也已查明（见上）。
+→ `TSCENTERReportPBService4IosV7 reportData:`。另有
+`tscenterdataBehaviorReportPbService upload:` 用 `alipay.security.edge.behavior.report.pb`
+上报同一份静态信息。`ASSSecureSdk` 的 `getTokenResult` 等类方法挂在元类上，
+`cls_methods.py` 能读到；再往下是 DT RPC 框架和 RPC stub，没有更多 ObjC 层可读逻辑。
+`bioMetaInfo` 里 `32774` 的来源也已查明（见上）。
 
 静态分析工具在仓库外（`/var/tmp/alipay/`，未进 git）：`dis.py` 做带注释反汇编并还原
 ObjC 选择器 / CFString / 类名，`find_calls.py` 按选择器找全部调用点并映射到方法，
 `dumpdata.py` 读指针表与字符串，`imps.txt` 是全量实例方法地址表。Ghidra 12.2
 在这个二进制上全量分析会 900 秒超时，ObjC 消息分析跑不完，查方法调用者要靠上面两个脚本。
-注意 `find_calls.py` 的属主映射只覆盖实例方法：真实属主是类方法时会报到前一个实例方法，
-归属名只作提示，关键结论要用 `dis.py` 确认。
+注意 `find_calls.py` 有两个盲区：属主映射只覆盖实例方法，真实属主是类方法时会报到前一个
+实例方法；调用点扫描只统计 `bl`，漏掉尾调用 `b` 到跳板（`initializeSecuritySDKTask:`、
+`initSecureSDKAndModel` 都因此一度被误判成 0 调用点）。归属名只作提示，可达性要同时算
+`b`/`bl`，关键结论用 `dis.py` 确认。
 
 ## 详见
 
