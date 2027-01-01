@@ -20,7 +20,7 @@
   4. 增加 `os_log` 诊断；上游失败时完全静默。
   5. rootless 打包（`THEOS_PACKAGE_SCHEME=rootless`，`Architecture: iphoneos-arm64`），目标版本 iOS 15.0+。
   6. 日志 subsystem 为 `page.0x01.boringsslcertfix`。
-- 2027-01-02 已在上游 issue #4 与 #2 回帖说明 ptrauth 原因与修复写法（指向本仓库的 `boringsslcertfix/`）；Liam0205/BoringSSLCertFix fork（与上游零差异，只剩 issue #1）已归档，issue #1 仍可公开阅读。
+- 2027-01-02 已在上游 issue #4 与 #2 回帖说明 ptrauth 原因与修复写法（指向本仓库的 `boringsslcertfix/`）；Liam0205/BoringSSLCertFix fork（与上游零差异，只剩 issue #1）已归档，issue #1 已回复结论并关闭。
 
 ## 实现
 
