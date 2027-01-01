@@ -8,6 +8,19 @@
 - 官方修复（iOS/iPadOS 27.3.1、18.7.13、17.7.12）是在不可解析的叶证书出现时让整个转换失败。
 - 调用方 `boringssl_session_set_peer_verification_state_from_session`、`boringssl_helper_copy_certificates_from_session`、`boringssl_session_copy_authenticator_trust` 都把返回 `NULL` 当作证书校验失败。
 
+## 与上游实现的关系
+
+- 上游是 iCrazeiOS/BoringSSLCertFix（包名 `com.icraze.boringsslcertfix`，1.2，Maintainer iCraze，支持 iOS 12+，默认 rootful，Makefile 留了 rootless 分支）。在 Liam0205/BoringSSLCertFix（fork，当时最新提交 `954d63e`）上读代码，并把调查记录提成 issue #1；issue #4 是上游在 iOS 14 arm64e 上的崩溃报告。
+- 上游做法：`MSGetImageByName` + `MSFindSymbol` + `MSHookFunction`；`_dyld_register_func_for_add_image` + `dladdr` 路径子串匹配镜像；钩子里对证书栈第 0 张 `CRYPTO_BUFFER` 调 `SecCertificateCreateWithBytes`，失败返回 `NULL`；Filter 为 `com.apple.Security`。
+- 本实现是独立重写的源码（不是 fork 上的增量修改），沿用的部分：hook 目标函数与 iOS 12 回退符号、Filter、返回 `NULL` 的语义、拦截畸形叶证书的方向。包名和作者不同，通过 `Conflicts` 声明不能与上游包共存。
+- 相对上游的改动，逐条对应 issue #1 的问题与 issue #4：
+  1. 主路径改成 `sk_num(certs)` 与 `CFArrayGetCount(result)` 个数比对，不读栈布局；只有没有 `sk_num` 导出的 iOS 18+ 才回退到读 `{num, data}` 检查第 0 张。个数比对思路参考了另一个已发布的替代实现 Officeyutong/cve-2026-114015-fix（包名 `com.officeyutong.cve2026114015fix`，在 iPhone 13 / iOS 17.2.1 roothide 上做过端到端测试），它同样列入了 `Conflicts`。
+  2. 所有间接调用的函数指针先做 ptrauth 归一化（`make_callable`），修掉 issue #4 的 `blraaz` 崩溃。
+  3. 用 `dlopen(RTLD_NOLOAD)` + `dlsym` 替代 `MSFindSymbol`；用 `LC_ID_DYLIB` 精确匹配替代 `dladdr` 路径子串。
+  4. 增加 `os_log` 诊断；上游失败时完全静默。
+  5. rootless 打包（`THEOS_PACKAGE_SCHEME=rootless`，`Architecture: iphoneos-arm64`），目标版本 iOS 15.0+。
+  6. 日志 subsystem 为 `page.0x01.boringsslcertfix`。
+
 ## 实现
 
 单文件 `boringsslcertfix/Tweak.c`，纯 C，无 Logos。
