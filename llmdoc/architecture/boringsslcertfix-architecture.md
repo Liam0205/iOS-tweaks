@@ -88,6 +88,11 @@ env -u PERL5LIB THEOS=/home/safe/theos \
   - 装回 tweak 后再测：同样三个站点全部返回 `NSURLErrorDomain -1202`「certificate is invalid」，代理侧记录 `tls: unknown certificate`；arm64 与 arm64e 两个客户端都如此，arm64e 切片在真机上正常拦截，没有 PAC 崩溃。
 - 注入时机：ElleKit 在进程启动时按 Filter 决定是否加载 tweak，已运行的进程不会补注入。安装后新启动的 App 自动生效；安装前就在运行的进程（如开机后一直未重启的 sharingd、SpringBoard）需要重启对应进程、userspace reboot 或完整重启才会加载。
 
-### 复现验证用到的临时工具
+### 端到端验证工具
 
-都留在构建机 `/var/tmp/bslcertfix/harness/`，没有提交进仓库：`mitm/`（小型 CONNECT 代理，Go 源码，用 ios 目标 cgo 交叉编译，需把 `-target arm64-apple-ios15.0` 与 iOS SDK 传给 CC）、`client.m`（NSURLSession + `connectionProxyDictionary` 走代理请求目标站点）、`probe.c`（列进程内镜像与 Security bundle 状态）。设备上测完已清理 `/var/jb/tmp/t` 下的二进制与日志。
+测试工具已提交在 `boringsslcertfix/tools/`（使用说明见 `boringsslcertfix/tools/README.md`）：
+
+- `mitm/`：小型 CONNECT 代理，Go 源码。必须是 `GOOS=ios GOARCH=arm64 CGO_ENABLED=1` 加 `cc-ios.sh` 交叉编译；纯 Go 的 `GOOS=darwin` 二进制在 iOS 上会被 dyld 以平台标记不符和 CoreFoundation 路径（`Versions/A`）拒绝。
+- `client.m`：NSURLSession + `connectionProxyDictionary` 的测试客户端，链接 Foundation 以满足 Filter 条件；arm64 与 arm64e 都能编。
+- `probe.c`：打印进程内镜像列表里是否出现 `BoringSSLCertFix` / `TweakInject` / `ellekit` 及 Security bundle 状态。
+- 设备上测试二进制放 `/var/jb/tmp/t/`（从 `/tmp` 启动会被系统 SIGKILL），测完清理；控制组验证靠 `sudo dpkg -r page.0x01.boringsslcertfix` 卸载后重跑，再 `dpkg -i` 装回。
