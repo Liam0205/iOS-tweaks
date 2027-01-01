@@ -82,4 +82,12 @@ env -u PERL5LIB THEOS=/home/safe/theos \
 
 - 0.0.1 已安装到 iPhone 14 Pro Max / iOS 16.3.1（rootless Dopamine + ElleKit，端口 22216）。
 - iOS 15.6 / 16.5 SDK 的 `libboringssl.tbd` 确认导出 `_boringssl_helper_copy_certificates_from_CRYPTO_BUFFERs`、`_sk_num`、`_CRYPTO_BUFFER_data`、`_CRYPTO_BUFFER_len`，iOS 16.3.1 走 `sk_num` 主路径。
-- 尚未做运行时日志抓取确认；安装在设备上的是构建出的 fat 二进制，arm64e 切片已用 `llvm-objdump` 核对间接调用前的 `xpaci`/`paciza` 配对。
+- 2027-01-02 端到端验证（同一台设备、同一套自制的畸形叶证书 CONNECT 代理，代理把真实站点证书链前面拼一张只保留 TBSCertificate 的畸形叶证书）：
+  - 通过 ssh 启动、链接 Security.framework 的测试进程会被注入 `BoringSSLCertFix.dylib`（进程内镜像列表可见），说明 Filter 对该类进程生效，且懒加载 `libboringssl` 时通过 `_dyld_register_func_for_add_image` 装上钩子。
+  - 卸载 tweak 后再测：`https://www.apple.com/`、`https://www.baidu.com/`、`https://www.icloud.com/` 全部握手成功并返回代理伪造的 200 响应，复现了原漏洞（畸形叶证书被跳过、真实证书链被接受）。
+  - 装回 tweak 后再测：同样三个站点全部返回 `NSURLErrorDomain -1202`「certificate is invalid」，代理侧记录 `tls: unknown certificate`；arm64 与 arm64e 两个客户端都如此，arm64e 切片在真机上正常拦截，没有 PAC 崩溃。
+- 注入时机：ElleKit 在进程启动时按 Filter 决定是否加载 tweak，已运行的进程不会补注入。安装后新启动的 App 自动生效；安装前就在运行的进程（如开机后一直未重启的 sharingd、SpringBoard）需要重启对应进程、userspace reboot 或完整重启才会加载。
+
+### 复现验证用到的临时工具
+
+都留在构建机 `/var/tmp/bslcertfix/harness/`，没有提交进仓库：`mitm/`（小型 CONNECT 代理，Go 源码，用 ios 目标 cgo 交叉编译，需把 `-target arm64-apple-ios15.0` 与 iOS SDK 传给 CC）、`client.m`（NSURLSession + `connectionProxyDictionary` 走代理请求目标站点）、`probe.c`（列进程内镜像与 Security bundle 状态）。设备上测完已清理 `/var/jb/tmp/t` 下的二进制与日志。
