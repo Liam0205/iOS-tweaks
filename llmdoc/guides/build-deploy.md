@@ -19,6 +19,7 @@
 - `cctvbypass/` — 央视频绕过 tweak（运行时 __text patch svc→nop + MSHookFunction + Logos ObjC hook）
 - `sshtunnel/` — SSH 反向隧道管理应用（Theos Application，非 tweak）
 - `simtouch/` — 远程触摸模拟与截图捕获工具（Theos Tweak + CLI + PreferenceBundle）
+- `boringsslcertfix/` — CVE-2026-114015 的 BoringSSL 叶证书校验修复回移植（纯 C，arm64 + arm64e，rootless）
 - `.github/workflows/release.yml` — 自动发版与 Pages 部署
 - `.github/workflows/build.yml` — CI 验证构建
 

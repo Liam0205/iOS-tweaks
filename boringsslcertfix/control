@@ -1,0 +1,10 @@
+Package: page.0x01.boringsslcertfix
+Name: BoringSSLCertFix-rootless
+Version: 0.0.1
+Architecture: iphoneos-arm64
+Description: 回移植 CVE-2026-114015 的 BoringSSL 叶证书校验修复：在 boringssl_helper_copy_certificates_from_CRYPTO_BUFFERs 发现证书解析失败时返回 NULL，防止畸形叶证书被跳过导致的 TLS 中间人攻击。适用于 rootless 越狱（Dopamine 等）。
+Maintainer: Liam
+Author: Liam
+Section: 安全
+Depends: mobilesubstrate (>= 0.9.5000)
+Conflicts: com.icraze.boringsslcertfix, com.officeyutong.cve2026114015fix

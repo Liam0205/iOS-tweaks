@@ -1,0 +1,85 @@
+# boringsslcertfix 架构
+
+`page.0x01.boringsslcertfix`（0.0.1）把 Apple 对 CVE-2026-114015 的修复回移植到没有系统更新的老版本 iOS（15、16 已验证构建，目标 iOS 15.0+，rootless）。
+
+## 漏洞与系统修复
+
+- `libboringssl.dylib` 的 `boringssl_helper_copy_certificates_from_CRYPTO_BUFFERs(ctx, certs)` 把对端的 `STACK_OF(CRYPTO_BUFFER)` 转成 `SecCertificateRef` 数组。旧版本在 `SecCertificateCreateWithBytes` 解析失败时只记日志并跳过这张证书，于是畸形叶证书（#0）被悄悄丢掉，证书 #1 顶到叶证书位置。TLS 握手用的是 #0 的公钥，身份校验看的是 #1，两者没有绑定，构成 TLS 中间人。
+- 官方修复（iOS/iPadOS 27.3.1、18.7.13、17.7.12）是在不可解析的叶证书出现时让整个转换失败。
+- 调用方 `boringssl_session_set_peer_verification_state_from_session`、`boringssl_helper_copy_certificates_from_session`、`boringssl_session_copy_authenticator_trust` 都把返回 `NULL` 当作证书校验失败。
+
+## 实现
+
+单文件 `boringsslcertfix/Tweak.c`，纯 C，无 Logos。
+
+### 注入范围
+
+`BoringSSLCertFix.plist` 的 `Filter.Bundles = ("com.apple.Security")`。`com.apple.Security` 是 Security.framework 的 bundle id，不是 App 标识。ElleKit 的 `Filter.Bundles` 用 `CFBundleGetBundleWithIdentifier` 判断（`injector/injector.c`），因此凡是加载了 Security.framework 的进程都会注入：Safari/WebKit、sharingd（AirDrop）、各 App 的网络栈都在内。不需要写具体 App 名，也不需要 `INSTALL_TARGET_PROCESSES`。上游 issue #4 的崩溃日志里出现 WebKit.Networking、maild、syncdefaultsd、ind、MailCompositionService 等进程，可以佐证这一点。
+
+### 安装 hook
+
+- 构造函数先 `dlopen("/usr/lib/libboringssl.dylib", RTLD_NOLOAD | RTLD_LAZY)` 再 `dlsym`。系统库在 dyld 共享缓存里，磁盘上没有对应文件路径，`RTLD_NOLOAD` 只在该进程已加载它时成功。
+- 进程里还没加载 libboringssl 时，注册 `_dyld_register_func_for_add_image`，在新镜像加入时解析 `LC_ID_DYLIB`，只认安装名精确等于 `/usr/lib/libboringssl.dylib` 的镜像，不做路径子串匹配。
+- 目标符号优先 `boringssl_helper_copy_certificates_from_CRYPTO_BUFFERs`，找不到时回退 `boringssl_context_extract_certificates_from_CRYPTO_BUFFERs`（老版本，iOS 12 及更早）。
+- 安装有全局互斥锁加原子标志，重复调用只装一次。
+
+### 判定
+
+有 `sk_num` 导出时（iOS 15.6 / 16.5 SDK 的 `libboringssl.tbd` 均有 `_sk_num`、`_sk_value`）：
+
+1. 调用原函数前 `expected = sk_num(certs)`。
+2. 调用原函数得到 `CFArrayRef result`。
+3. `parsed = CFArrayGetCount(result)`；`expected == 0`、`parsed < 0` 或 `(uint64_t)parsed != (uint64_t)expected` 时 `CFRelease(result)` 并返回 `NULL`。
+
+只比个数，不读 `CRYPTO_BUFFER` 的内容，也不需要知道 `stack_st` 的内存布局；所有证书都解析成功时行为与原函数完全一致，不会额外拒绝合法连接。
+
+iOS 18/26 的 `libboringssl` 去掉了 `sk_num` 导出（26.5 SDK 只余 `_sk_pop_free`）。回退路径在调用原函数前，按 `stack_st` 前两个字段 `{num, data}` 取第 0 张 `CRYPTO_BUFFER`，用 `CRYPTO_BUFFER_data/len` 和 `SecCertificateCreateWithBytes` 检查它能否解析，解析失败直接返回 `NULL`。BoringSSL 的 `stack_st` 布局自 2020 年以来未变，但这条路径只检查叶证书一张。
+
+### arm64e 指针签名
+
+dlsym 和 MSHookFunction 返回的函数指针在部分环境里是未签名的，而 arm64e 上编译器生成的间接调用是 `blraaz`，要求指针带 key IA（函数指针）、地址多样性 0 的签名。上游在 iOS 14 arm64e 上崩在 `hooked_copy_certs+0x58` 的 `blraaz x8`，异常地址 `0x2000000000000000 | 目标地址` 就是签名校验失败（issue #4）。
+
+`make_callable()` 统一做 `ptrauth_strip(ptr, ptrauth_key_function_pointer)` 再 `ptrauth_sign_unauthenticated(..., ptrauth_key_function_pointer, 0)`；对已经签过名的指针是幂等的。`g_orig_copy_certs`、`g_sk_num`、`g_buffer_data`、`g_buffer_len` 存的全是归一化后的指针，hook 内的每次间接调用都走它们。只用在 `__arm64e__ && __has_feature(ptrauth_calls)` 下，arm64 切片是空操作。
+
+### 并发与失败语义
+
+- 钩子装上后，`MSHookFunction` 返回前其他线程可能已经进入 hook 函数。此时 `g_orig_copy_certs` 还是空，hook 用 `sched_yield` 自旋等待最多 10000 次（原子 acquire 读取），仍拿不到就返回 `NULL`，按校验失败处理，不放行。
+- `MSHookFunction` 没有返回原始跳板、目标符号和回退用的缓冲区符号都缺失时，只写一条错误日志，不装钩子，进程保持原样。
+- 卸载钩子的能力没有实现；版本更新靠重新注入。
+
+### 日志
+
+`os_log` subsystem 为 `page.0x01.boringsslcertfix`，category 为 `hook`。安装成功记实际命中的符号名和是否用到 `sk_num`；拒绝证书链记栈里元素个数和解析出的个数；符号缺失记各个符号的是否存在。发布版也不关闭日志。
+
+### 打包
+
+- `control`：`Package: page.0x01.boringsslcertfix`，`Architecture: iphoneos-arm64`，`Depends: mobilesubstrate (>= 0.9.5000)`，`Conflicts: com.icraze.boringsslcertfix, com.officeyutong.cve2026114015fix`（上游包与另一个已发布的替代实现）。
+- `Makefile`：`ARCHS = arm64 arm64e`，`TARGET := iphone:clang:latest:15.0`，`THEOS_PACKAGE_SCHEME = rootless`。
+
+## 构建说明
+
+macOS 上 `make package FINALPACKAGE=1` 与 CI 的自动发现构建均可用。Linux 交叉编译沿用 `llmdoc/guides/build-deploy.md` 的做法，但本机 Theos 的 `ld` 包装脚本把 arm64e 切片的 cpusubtype 写成 0，`lipo` 会报 `same architectures (arm64)`；要像 simtouch 那样改用 `ld.orig`（见 `llmdoc/reference/simtouch-technical-decisions.md` §20）：
+
+```bash
+env -u PERL5LIB THEOS=/home/safe/theos \
+  LD_LIBRARY_PATH="/var/tmp/ldshim:/home/linuxbrew/.linuxbrew/lib" \
+  make package FINALPACKAGE=1 ARCHS="arm64 arm64e" \
+  BoringSSLCertFix_LDFLAGS='-B$(THEOS)/toolchain/linux/iphone/bin -fuse-ld=$(THEOS)/toolchain/linux/iphone/bin/ld.orig'
+```
+
+产物为 `packages/page.0x01.boringsslcertfix_0.0.1_iphoneos-arm64.deb`，dylib 是 arm64 + arm64e 的 fat 二进制。
+
+## 上游 issue #1 的问题与结论
+
+- **过滤范围**：`com.apple.Security` 覆盖所有加载 Security.framework 的进程（见上文「注入范围」），不是只覆盖 SpringBoard。
+- **符号与安装失败静默**：现在 dlsym 定位，安装成功、符号缺失、拒绝证书链都有 os_log。
+- **STACK 布局硬编码**：主路径改成 `sk_num` 计数比对，不依赖布局；只有没有 `sk_num` 的 iOS 18+ 才走读布局的回退路径。
+- **返回 NULL 的语义**：调用方都按校验失败处理；计数一致时不改变原行为。
+- **rootless**：已用 rootless 方案打包，依赖 `mobilesubstrate`（ElleKit 提供兼容层）。
+- **路径子串匹配**：改为解析 `LC_ID_DYLIB` 精确匹配 `/usr/lib/libboringssl.dylib`。
+
+## 验证状态
+
+- 0.0.1 已安装到 iPhone 14 Pro Max / iOS 16.3.1（rootless Dopamine + ElleKit，端口 22216）。
+- iOS 15.6 / 16.5 SDK 的 `libboringssl.tbd` 确认导出 `_boringssl_helper_copy_certificates_from_CRYPTO_BUFFERs`、`_sk_num`、`_CRYPTO_BUFFER_data`、`_CRYPTO_BUFFER_len`，iOS 16.3.1 走 `sk_num` 主路径。
+- 尚未做运行时日志抓取确认；安装在设备上的是构建出的 fat 二进制，arm64e 切片已用 `llvm-objdump` 核对间接调用前的 `xpaci`/`paciza` 配对。
