@@ -12,6 +12,11 @@ iOS 越狱 Tweak 仓库，基于 Theos 构建，面向 rootless 越狱环境（D
 | `page.0x01.abcbypass` | 农业银行 | 11.1.0 | 绕过越狱检测（开发中） |
 | `page.0x01.lianjiabypass` | 链家、贝壳找房 | 链家 9.86.91 / 贝壳 3.06.21 | 绕过越狱检测四层防御（文件检测+镜像枚举+注入检测+自杀退出） |
 | `page.0x01.citicbypass` | 中信银行 | 12.2.8 | 绕过越狱检测（Bangcle Everisk 检测项短路 + 应用层风控判定置空） |
+
+## Security
+
+| 包名 | 目标 App | 支持版本 | 说明 |
+|------|----------|----------|------|
 | `page.0x01.boringsslcertfix` | 所有加载 Security.framework 的 App | iOS 15.0+（rootless） | 回移植 CVE-2026-114015 的 BoringSSL 叶证书校验修复，拒绝被悄悄丢弃的畸形叶证书 |
 
 ## Tools
