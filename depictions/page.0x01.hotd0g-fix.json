@@ -1,0 +1,18 @@
+{
+  "minVersion": "0.1",
+  "headerImage": "",
+  "tintColor": "#2196F3",
+  "tabs": [
+    {
+      "tabname": "详情",
+      "views": [{"class": "DepictionMarkdownView", "markdown": "\u4fee\u590d hotd0g \u6c99\u76d2\u9003\u9038\uff1a\u7ed9 siriactionsd \u7684 resolveBookmarkData:completion: \u8865\u4e0a\u8c03\u7528\u65b9\u6743\u9650\u68c0\u67e5\uff0c\u53ea\u5141\u8bb8\u6301\u6709\u5408\u6cd5 VoiceShortcuts \u6743\u9650\u7684\u5ba2\u6237\u7aef\u89e3\u6790\u4e66\u7b7e\uff0c\u672a\u6388\u6743\u7684\u5ba2\u6237\u7aef\u6536\u5230 Access was denied \u9519\u8bef\u3002\u9002\u7528\u4e8e rootless \u8d8a\u72f1\uff08Dopamine \u7b49\uff09\uff0ciOS 15.0+\u3002"}],
+      "class": "DepictionStackView"
+    },
+    {
+      "tabname": "更新日志",
+      "views": [{"class": "DepictionMarkdownView", "markdown": "\n## 0.0.1\n\n- \u9996\u4e2a\u7248\u672c\u3002\u4fee\u590d hotd0g \u6c99\u76d2\u9003\u9038\u5728 siriactionsd \u4e00\u4fa7\u7684\u7f3a\u5931\u8bbf\u95ee\u68c0\u67e5\uff0c\u5728 iPhone 14 Pro Max / iOS 16.3.1 \u9a8c\u8bc1\u53ef\u7528\u3002\n- \u6ce8\u5165\u6761\u4ef6\u662f\u53ef\u6267\u884c\u6587\u4ef6\u540d `siriactionsd`\uff0c\u4e0d\u6e05\u7a7a\u3001\u4e0d\u505c\u7528\u670d\u52a1\uff0c\u5feb\u6377\u6307\u4ee4\u4e0e\u81ea\u52a8\u5316\u4fdd\u6301\u53ef\u7528\u3002\n- \u94a9\u4f4f `-[VCVoiceShortcutManagerAccessWrapper resolveBookmarkData:completion:]`\uff1a\u53d6\u8fde\u63a5\u5bf9\u5e94\u7684 `VCAccessSpecifier`\uff0c\u6709 `allowFileBookmarksAccess` \u65f6\u7528\u7cfb\u7edf\u81ea\u5df1\u7684\u68c0\u67e5\uff0c\u8001\u7cfb\u7edf\u6ca1\u6709\u8fd9\u4e2a\u65b9\u6cd5\u65f6\u9000\u56de `allowUnrestrictedAccess`\uff08`com.apple.siri.VoiceShortcuts.xpc` \u6743\u9650\u4f4d\uff09\uff0c\u4e0d\u6ee1\u8db3\u5c31\u8c03\u7528 `completion(nil, nil, error)` \u8fd4\u56de `VCVoiceShortcutsErrorDomain 1011 Access was denied`\uff0c\u4e0d\u8fdb\u5165\u539f\u5b9e\u73b0\u3002"}],
+      "class": "DepictionStackView"
+    }
+  ],
+  "class": "DepictionTabView"
+}

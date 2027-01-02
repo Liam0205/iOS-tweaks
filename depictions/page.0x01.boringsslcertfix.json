@@ -1,0 +1,18 @@
+{
+  "minVersion": "0.1",
+  "headerImage": "",
+  "tintColor": "#2196F3",
+  "tabs": [
+    {
+      "tabname": "详情",
+      "views": [{"class": "DepictionMarkdownView", "markdown": "\u56de\u79fb\u690d CVE-2026-114015 \u7684 BoringSSL \u53f6\u8bc1\u4e66\u6821\u9a8c\u4fee\u590d\uff1a\u5728 boringssl_helper_copy_certificates_from_CRYPTO_BUFFERs \u53d1\u73b0\u8bc1\u4e66\u89e3\u6790\u5931\u8d25\u65f6\u8fd4\u56de NULL\uff0c\u9632\u6b62\u7578\u5f62\u53f6\u8bc1\u4e66\u88ab\u8df3\u8fc7\u5bfc\u81f4\u7684 TLS \u4e2d\u95f4\u4eba\u653b\u51fb\u3002\u9002\u7528\u4e8e rootless \u8d8a\u72f1\uff08Dopamine \u7b49\uff09\u3002"}],
+      "class": "DepictionStackView"
+    },
+    {
+      "tabname": "更新日志",
+      "views": [{"class": "DepictionMarkdownView", "markdown": "\n## 0.0.1\n\n- \u9996\u4e2a\u7248\u672c\u3002\u628a CVE-2026-114015 \u7684 BoringSSL \u53f6\u8bc1\u4e66\u6821\u9a8c\u4fee\u590d\u56de\u79fb\u690d\u5230 rootless \u8d8a\u72f1\u7684\u8001\u7248\u672c iOS\uff0c\u5728 iPhone 14 Pro Max / iOS 16.3.1 \u9a8c\u8bc1\u53ef\u7528\u3002\n- \u94a9\u4f4f `libboringssl.dylib` \u7684 `boringssl_helper_copy_certificates_from_CRYPTO_BUFFERs`\uff1a\u8c03\u7528\u539f\u51fd\u6570\u540e\u6bd4\u8f83\u8bc1\u4e66\u6808\u5143\u7d20\u4e2a\u6570\u4e0e\u8fd4\u56de CFArray \u7684\u5143\u7d20\u4e2a\u6570\uff0c\u5bf9\u4e0d\u4e0a\u5c31\u4e22\u5f03\u7ed3\u679c\u5e76\u8fd4\u56de `NULL`\uff0c\u8ba9\u8c03\u7528\u65b9\u6309\u8bc1\u4e66\u6821\u9a8c\u5931\u8d25\u5904\u7406\u3002\u6ca1\u6709 `sk_num` \u5bfc\u51fa\u7684 iOS 18+ \u56de\u9000\u4e3a\u8c03\u7528\u524d\u68c0\u67e5\u7b2c 0 \u5f20\u8bc1\u4e66\u80fd\u5426\u89e3\u6790\u3002\n- \u9488\u5bf9 arm64e \u7edf\u4e00\u5bf9\u95f4\u63a5\u8c03\u7528\u7684\u51fd\u6570\u6307\u9488\u505a `ptrauth` \u7b7e\u540d\uff08`ptrauth_strip` + `ptrauth_sign_unauthenticated`\uff09\uff0c\u907f\u514d `dlsym` / `MSHookFunction` \u8fd4\u56de\u7684\u672a\u7b7e\u540d\u6307\u9488\u5728 `blraaz` \u4e0a\u6821\u9a8c\u5931\u8d25\u3002\n- Filter \u4e3a `com.apple.Security`\uff0c\u6240\u6709\u52a0\u8f7d Security.framework \u7684\u8fdb\u7a0b\u90fd\u4f1a\u6ce8\u5165\uff1b\u6309 `LC_ID_DYLIB` \u7684\u5b89\u88c5\u540d\u8bc6\u522b\u955c\u50cf\uff0c\u7528 `os_log`\uff08subsystem `page.0x01.boringsslcertfix`\uff09\u8bb0\u5f55\u5b89\u88c5\u4e0e\u62d2\u7edd\u4e8b\u4ef6\u3002"}],
+      "class": "DepictionStackView"
+    }
+  ],
+  "class": "DepictionTabView"
+}

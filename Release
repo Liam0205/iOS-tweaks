@@ -1,0 +1,16 @@
+Origin: 0x01
+Label: 0x01
+Suite: stable
+Version: 1.0
+Codename: stable
+Architectures: iphoneos-arm64
+Components: main
+Description: 0x01 Jailbreak Tweaks Repository
+MD5Sum:
+ 77d36ae393d06747d5457cd98666b327 11547 Packages
+ 5ab40a1257cf603620cfb9d0596babc5 3994 Packages.gz
+ 98f7caf938d6e3ef2d42122177ff20e6 3923 Packages.bz2
+SHA256:
+ 9543f57dae3b04fa21a73048ec434a0171c2dd1ca26b942e9b0de4546569df5d 11547 Packages
+ 6e1a52d00fbeda96ca26140884a6c7966e87c74649b7fb41f0c4a4ba80ab47cd 3994 Packages.gz
+ e9a16a1bac3d9c89b848364e25d48d6dfb6720deeac601c98254a556bbcbcc7c 3923 Packages.bz2
