@@ -18,6 +18,7 @@ iOS 越狱 Tweak 仓库，基于 Theos 构建，面向 rootless 越狱环境（D
 | 包名 | 目标 App | 支持版本 | 说明 |
 |------|----------|----------|------|
 | `page.0x01.boringsslcertfix` | 所有加载 Security.framework 的 App | iOS 15.0+（rootless） | 回移植 CVE-2026-114015 的 BoringSSL 叶证书校验修复，拒绝被悄悄丢弃的畸形叶证书 |
+| `page.0x01.siriactionsdfix` | siriactionsd（快捷指令守护进程） | iOS 15.0+（rootless） | 修复 hotd0g 沙盒逃逸：给 `resolveBookmarkData:completion:` 补调用方权限检查，拒绝未授权的书签解析 |
 
 ## Tools
 
