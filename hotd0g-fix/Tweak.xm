@@ -1,4 +1,4 @@
-// SiriactionsdFix: restore the missing caller access check on
+// hotd0g-fix: restore the missing caller access check on
 // -[VCVoiceShortcutManagerAccessWrapper resolveBookmarkData:completion:]
 // in siriactionsd (hotd0g sandbox escape).
 
@@ -11,7 +11,7 @@ static os_log_t HDLog(void) {
     static os_log_t log;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        log = os_log_create("page.0x01.siriactionsdfix", "hook");
+        log = os_log_create("page.0x01.hotd0g-fix", "hook");
     });
     return log;
 }

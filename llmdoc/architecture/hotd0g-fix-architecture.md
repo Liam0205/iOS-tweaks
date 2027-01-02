@@ -1,6 +1,6 @@
-# siriactionsdfix 架构
+# hotd0g-fix 架构
 
-`page.0x01.siriactionsdfix`（0.0.1）修复 hotd0g 沙盒逃逸中 `siriactionsd` 缺失的访问检查（本仓库 issue #2）。
+`page.0x01.hotd0g-fix`（0.0.1）修复 hotd0g 沙盒逃逸中 `siriactionsd` 缺失的访问检查（本仓库 issue #2）。
 
 ## 漏洞
 
@@ -51,11 +51,11 @@
 
 ## 修复实现
 
-单文件 `siriactionsdfix/Tweak.xm`，Logos hook。
+单文件 `hotd0g-fix/Tweak.xm`，Logos hook。
 
 ### 注入范围
 
-`SiriactionsdFix.plist` 的 `Filter.Executables = ("siriactionsd")`。`siriactionsd` 是 `VoiceShortcuts.framework/Support/siriactionsd`，launchd job 为 `com.apple.siriactionsd`。已用最小探针 tweak 确认 ElleKit 支持 `Filter.Executables`，`launchctl kickstart -k user/501/com.apple.siriactionsd` 后会重新加载 tweak。服务本身不停用，快捷指令和自动化照常工作。
+`hotd0g-fix.plist` 的 `Filter.Executables = ("siriactionsd")`。`siriactionsd` 是 `VoiceShortcuts.framework/Support/siriactionsd`，launchd job 为 `com.apple.siriactionsd`。已用最小探针 tweak 确认 ElleKit 支持 `Filter.Executables`，`launchctl kickstart -k user/501/com.apple.siriactionsd` 后会重新加载 tweak。服务本身不停用，快捷指令和自动化照常工作。
 
 ### 判定
 
@@ -68,13 +68,13 @@ hook `-[VCVoiceShortcutManagerAccessWrapper resolveBookmarkData:completion:]`，
 
 拒绝时不调用原实现，直接回 `completion(nil, nil, error)`。error 用系统已有的 `+[NSError vc_voiceShortcutErrorWithCode:1011 reason:@"Access was denied"]`，在 16.3.1 上得到 `VCVoiceShortcutsErrorDomain` code 1011，和 Apple 自己的拒绝错误一致；该 helper 不在时退回 `errorWithDomain:@"VCVoiceShortcutsErrorDomain" code:1011`。
 
-满足条件时走 `%orig`，原行为不变。日志用 `os_log`，subsystem 为 `page.0x01.siriactionsdfix`，拒绝时记录一条错误日志。
+满足条件时走 `%orig`，原行为不变。日志用 `os_log`，subsystem 为 `page.0x01.hotd0g-fix`，拒绝时记录一条错误日志。
 
 只 hook `resolveBookmarkData:completion:` 这一个接收攻击者数据的入口；`resolveFilePath:workflowID:completion:` 在 16.3.1 虽然也没有检查，但它只解析 `WFDatabase` 里按 `workflowID` 存好的 bookmark，不接收调用方的 bookmark data。
 
 ### 端到端验证工具
 
-测试工具在 `siriactionsdfix/tools/`（使用说明见 `siriactionsdfix/tools/README.md`）：`xpcprobe.m` 连上 `com.apple.siri.VoiceShortcuts.xpc` 后先调 `getVoiceShortcutsWithCompletion:`，再给临时文件建 bookmark 调 `resolveBookmarkData:completion:`，打印 wrapper、URL、scope token 长度和错误；`ent_*.plist` 用来给同一份二进制签不同的 entitlement（`siri`、`ied`、`siri_ied`、`xpc`，以及不签 plist 的对照组）。带 entitlements 的签名要用设备上的 `/var/jb/usr/bin/ldid`（`-Sent.plist` 连写），主机上的 `ldid` 会断言失败。
+测试工具在 `hotd0g-fix/tools/`（使用说明见 `hotd0g-fix/tools/README.md`）：`xpcprobe.m` 连上 `com.apple.siri.VoiceShortcuts.xpc` 后先调 `getVoiceShortcutsWithCompletion:`，再给临时文件建 bookmark 调 `resolveBookmarkData:completion:`，打印 wrapper、URL、scope token 长度和错误；`ent_*.plist` 用来给同一份二进制签不同的 entitlement（`siri`、`ied`、`siri_ied`、`xpc`，以及不签 plist 的对照组）。带 entitlements 的签名要用设备上的 `/var/jb/usr/bin/ldid`（`-Sent.plist` 连写），主机上的 `ldid` 会断言失败。
 
 ## 验证状态
 
@@ -96,11 +96,11 @@ hook `-[VCVoiceShortcutManagerAccessWrapper resolveBookmarkData:completion:]`，
 ## 构建
 
 ```bash
-cd siriactionsdfix
+cd hotd0g-fix
 env -u PERL5LIB THEOS=/home/safe/theos \
   LD_LIBRARY_PATH="/var/tmp/ldshim:/home/linuxbrew/.linuxbrew/lib" \
   make package FINALPACKAGE=1 ARCHS="arm64 arm64e" \
-  SiriactionsdFix_LDFLAGS='-B$(THEOS)/toolchain/linux/iphone/bin -fuse-ld=$(THEOS)/toolchain/linux/iphone/bin/ld.orig'
+  hotd0g-fix_LDFLAGS='-B$(THEOS)/toolchain/linux/iphone/bin -fuse-ld=$(THEOS)/toolchain/linux/iphone/bin/ld.orig'
 ```
 
-产物为 `packages/page.0x01.siriactionsdfix_0.0.1_iphoneos-arm64.deb`，dylib 安装在 `/var/jb/Library/MobileSubstrate/DynamicLibraries/SiriactionsdFix.dylib`（同名 plist 为 `Filter.Executables`）。
+产物为 `packages/page.0x01.hotd0g-fix_0.0.1_iphoneos-arm64.deb`，dylib 安装在 `/var/jb/Library/MobileSubstrate/DynamicLibraries/hotd0g-fix.dylib`（同名 plist 为 `Filter.Executables`）。

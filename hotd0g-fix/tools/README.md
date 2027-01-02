@@ -1,6 +1,6 @@
-# siriactionsdfix 验证工具
+# hotd0g-fix 验证工具
 
-用来在设备上验证 `SiriactionsdFix` 是否挡住了 hotd0g 的 `resolveBookmarkData:completion:` 入口。设备上抓不到 `os_log`，所以采用行为对照：同一份 `xpcprobe.m` 编译成多个二进制，用设备上的 `ldid` 分别签上不同的 entitlement，观察 XPC 连接和 `resolveBookmarkData:completion:` 是否被放行。
+用来在设备上验证 `hotd0g-fix` 是否挡住了 hotd0g 的 `resolveBookmarkData:completion:` 入口。设备上抓不到 `os_log`，所以采用行为对照：同一份 `xpcprobe.m` 编译成多个二进制，用设备上的 `ldid` 分别签上不同的 entitlement，观察 XPC 连接和 `resolveBookmarkData:completion:` 是否被放行。
 
 - `xpcprobe.m`：动态创建 `NSXPCConnection` 连接 `com.apple.siri.VoiceShortcuts.xpc`，声明本地协议 `HDVoiceShortcuts`（3 参数 completion），先调 `getVoiceShortcutsWithCompletion:`，再给 `/var/jb/tmp/xpcprobe_target.txt` 创建 bookmark 并调用 `resolveBookmarkData:completion:`，打印返回的 wrapper、URL、scope token 长度和错误。
 - `ent_*.plist`：签给测试二进制用的 entitlement：
@@ -20,7 +20,7 @@ env LD_LIBRARY_PATH="/var/tmp/ldshim:/home/linuxbrew/.linuxbrew/lib" \
   -isysroot $THEOS/sdks/iPhoneOS16.5.sdk \
   -B$THEOS/toolchain/linux/iphone/bin \
   -fuse-ld=$THEOS/toolchain/linux/iphone/bin/ld.orig \
-  -fobjc-arc -framework Foundation siriactionsdfix/tools/xpcprobe.m -o xpcprobe
+  -fobjc-arc -framework Foundation hotd0g-fix/tools/xpcprobe.m -o xpcprobe
 
 cp xpcprobe xpcprobe_base
 for n in siri ied siri_ied xpc; do cp xpcprobe xpcprobe_$n; done
@@ -30,7 +30,7 @@ for n in siri ied siri_ied xpc; do cp xpcprobe xpcprobe_$n; done
 
 ```bash
 scp -P <port> xpcprobe_base xpcprobe_siri xpcprobe_ied xpcprobe_siri_ied xpcprobe_xpc \
-  siriactionsdfix/tools/ent_*.plist mobile@localhost:/var/jb/tmp/
+  hotd0g-fix/tools/ent_*.plist mobile@localhost:/var/jb/tmp/
 ssh -p <port> mobile@localhost 'bash -s' <<'EOF'
 cd /var/jb/tmp
 /var/jb/usr/bin/ldid -S xpcprobe_base

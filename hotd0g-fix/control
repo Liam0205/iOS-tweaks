@@ -1,5 +1,5 @@
-Package: page.0x01.siriactionsdfix
-Name: SiriactionsdFix-rootless
+Package: page.0x01.hotd0g-fix
+Name: hotd0g-fix-rootless
 Version: 0.0.1
 Architecture: iphoneos-arm64
 Description: 修复 hotd0g 沙盒逃逸：给 siriactionsd 的 resolveBookmarkData:completion: 补上调用方权限检查，只允许持有合法 VoiceShortcuts 权限的客户端解析书签，未授权的客户端收到 Access was denied 错误。适用于 rootless 越狱（Dopamine 等），iOS 15.0+。
@@ -7,4 +7,4 @@ Maintainer: Liam
 Author: Liam
 Section: Security
 Depends: mobilesubstrate (>= 0.9.5000)
-SileoDepiction: https://tweaks.0x01.page/depictions/page.0x01.siriactionsdfix.json
+SileoDepiction: https://tweaks.0x01.page/depictions/page.0x01.hotd0g-fix.json
